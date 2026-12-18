@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Files other apps may be given: the log to share (legacy "Paylaş") and a downloaded update to install. -->
+<paths>
+    <files-path name="logs" path="logs/" />
+    <cache-path name="updates" path="updates/" />
+</paths>
