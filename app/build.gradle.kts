@@ -30,7 +30,7 @@ android {
         // The same oldest Android version as the legacy app (Android 6.0).
         minSdk = 23
         targetSdk = 36
-        versionCode = 1
+        versionCode = 2
         versionName = "0.1.0"
         // Default server for a fresh install; changeable on the settings screen.
         buildConfigField("String", "DEFAULT_SERVER_URL", "\"http://185.129.0.46:8040\"")

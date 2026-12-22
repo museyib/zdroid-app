@@ -19,7 +19,9 @@ import az.inci.zdroid.data.local.WarehouseEntity
 import az.inci.zdroid.data.sync.Dataset
 import com.google.gson.Gson
 import java.math.BigDecimal
+import java.time.Instant
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -371,11 +373,18 @@ class SalesRepository(
      * Legacy checkPriceChanges: before a new order or van sale, ask whether prices or the van's
      * stock changed since the catalog was downloaded. Null when it cannot be asked (offline, or
      * no catalog yet); work then goes on with the data on the device.
+     *
+     * Prices need reloading at most once a day: when the catalog was synced today, a price change
+     * since then does not block until the day ends.
      */
     suspend fun catalogStatus(): SyncStatusDto? {
-        val since = master.meta(Dataset.CATALOG.name)?.serverTime ?: return null
+        val meta = master.meta(Dataset.CATALOG.name) ?: return null
+        val since = meta.serverTime ?: return null
+        val syncedToday = Instant.ofEpochMilli(meta.checkedAt).atZone(ZoneId.systemDefault()).toLocalDate() ==
+            now().toLocalDate()
         return try {
-            client.api().syncStatus(since)
+            val status = client.api().syncStatus(since)
+            if (syncedToday) status.copy(pricesChanged = false) else status
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
