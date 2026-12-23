@@ -10,6 +10,9 @@ import az.inci.zdroid.data.sales.SalesException
 import az.inci.zdroid.data.sales.SalesProblem
 import java.math.BigDecimal
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
@@ -93,6 +96,35 @@ class ItemInfoTest {
         profile = me(scope(null, null, null))
         assertNull(source.stock("A1"))
         assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun anItemsPhotosAreListedAndAskedForByNumber() = runBlocking {
+        server.enqueue(MockResponse(code = 200, headers = Headers.headersOf("Content-Type", "application/json"), body = "[0,1,3]"))
+        assertEquals(listOf(0, 1, 3), source.images("A1"))
+        assertEquals("/api/v1/items/A1/images", server.takeRequest(5, TimeUnit.SECONDS)!!.url.encodedPath)
+
+        repeat(2) { server.enqueue(MockResponse(code = 200, body = "x")) }
+        source.image("A1", 0)
+        source.image("A1", 3)
+        assertNull("the main photo has no number", server.takeRequest(5, TimeUnit.SECONDS)!!.url.encodedQuery)
+        assertEquals("number=3", server.takeRequest(5, TimeUnit.SECONDS)!!.url.encodedQuery)
+    }
+
+    @Test
+    fun aPhotoIsDownloadedOnceForItsPageAndThumbnailAndAFailureIsTriedAgain() = runBlocking {
+        val asked = mutableListOf<Int>()
+        val cache = PhotoCache { n ->
+            asked += n
+            delay(20)
+            if (n == 2 && asked.count { it == 2 } == 1) error("offline")
+            byteArrayOf(n.toByte())
+        }
+        val both = listOf(async { cache.get(1) }, async { cache.get(1) }).awaitAll()
+        assertArrayEquals(both[0], both[1])
+        assertEquals(listOf(1), asked)
+        assertTrue(runCatching { cache.get(2) }.isFailure)
+        assertArrayEquals(byteArrayOf(2), cache.get(2))
     }
 
     @Test

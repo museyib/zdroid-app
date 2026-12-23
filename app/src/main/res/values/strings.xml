@@ -122,6 +122,7 @@
     <string name="discount">Endirim</string>
     <string name="total_discount">Ümumi endirim</string>
     <string name="add_item">Mal əlavə et</string>
+    <string name="item_added">Əlavə edildi: %1$s</string>
     <string name="choose_item">Mal seçin</string>
     <string name="quantity">Miqdar</string>
     <string name="quantity_max">Miqdar (Max: %1$s)</string>
@@ -130,6 +131,15 @@
     <string name="discount_amount">Endirim məbləği</string>
     <string name="line_amount">Məbləğ: %1$s</string>
     <string name="profit_percent_value">Mənfəət (%%): %1$s</string>
+    <string name="level_value">Səviyyə: %1$s</string>
+    <string name="level_brand">Brend</string>
+    <string name="level_assortment">Çeşid</string>
+    <string name="level_non_assortment">Qeyri Çeşid</string>
+    <string name="level_no_cost">Qeyri Çeşid (maya dəyəri yoxdur)</string>
+    <string name="level_undecided">həddə bərabərdir, təyin edilməyib</string>
+    <string name="level_none">təyin edilməyib</string>
+    <string name="level_loading">yoxlanılır…</string>
+    <string name="level_unavailable">yoxlamaq mümkün olmadı</string>
     <string name="line_profit">M: %1$s%%</string>
     <string name="order_stock_unknown">%1$s anbarının qalığı yüklənmədi: bütün mallar göstərilir.</string>
     <string name="total_profit">M(%%): %1$s</string>
@@ -518,6 +528,7 @@
     <!-- Item info (legacy GoodsActivity item dialog, PhotoViewActivity) -->
     <string name="info">Info</string>
     <string name="image">Şəkil</string>
+    <string name="image_position">%1$d / %2$d</string>
     <string name="item_stock">Say</string>
     <string name="whs_stock_line">Anbar: %1$s - %2$s\nSay: %3$s</string>
     <string name="not_in_stock">Anbarda yoxdur.</string>

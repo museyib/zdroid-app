@@ -1,5 +1,6 @@
 package az.inci.zdroid.data.approvals
 
+import az.inci.zdroid.R
 import az.inci.zdroid.api.ApiClient
 import az.inci.zdroid.api.MeResponse
 import az.inci.zdroid.api.UserScope
@@ -9,6 +10,7 @@ import az.inci.zdroid.data.local.ItemPriceEntity
 import az.inci.zdroid.data.sales.SalesException
 import az.inci.zdroid.data.sales.SalesProblem
 import az.inci.zdroid.ui.approvals.ApprovalViewModel
+import az.inci.zdroid.ui.common.UiText
 import java.math.BigDecimal
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -251,9 +253,11 @@ class ApprovalTest {
             await("the lock") { vm.state.value.locked }
             assertTrue(vm.state.value.canAddItems)
 
+            vm.pickItem()
             vm.chooseItem(catalog.tea)
             await("the refusal") { vm.state.value.message != null }
             assertNull("A1 is already on the request", vm.state.value.edit)
+            assertTrue("the list stays open", vm.state.value.pick != null)
 
             vm.onScan("4760001")
             await("the dialog") { vm.state.value.edit != null }
@@ -269,6 +273,11 @@ class ApprovalTest {
             assertEquals("""{"itemCode":"C3","quantity":3,"discount":10}""", add.body!!.utf8())
             await("the lines") { vm.state.value.edit == null && !vm.state.value.busy }
             assertEquals(6L, vm.state.value.lastLineId)
+            assertTrue("the list stays open for the next item", vm.state.value.pick != null)
+            assertEquals(UiText.Res(R.string.item_added, listOf(e.line.itemName)), vm.state.value.added)
+            vm.closePick()
+            assertNull(vm.state.value.pick)
+            assertNull(vm.state.value.added)
             assertEquals(2, vm.state.value.doc!!.lines.size)
 
             vm.onStop()

@@ -1,8 +1,10 @@
 package az.inci.zdroid.ui.sales
 
 import az.inci.zdroid.R
+import az.inci.zdroid.api.SalesLevel
 import az.inci.zdroid.data.local.DocStatus
 import az.inci.zdroid.data.local.SalesDocType
+import az.inci.zdroid.data.sales.LineLevel
 import az.inci.zdroid.data.sales.SalesProblem
 import az.inci.zdroid.ui.common.UiText
 import java.math.BigDecimal
@@ -32,6 +34,14 @@ fun SalesProblem.toUiText(): UiText = when (this) {
     SalesProblem.OverShipped -> UiText.Res(R.string.picked_over_shipped)
     is SalesProblem.Api -> UiText.Error(error)
 }
+
+/** A sales level's name, or why there is none. */
+fun levelText(l: LineLevel): UiText = UiText.Res(when (l.level) {
+    SalesLevel.BRAND -> R.string.level_brand
+    SalesLevel.ASSORTMENT -> R.string.level_assortment
+    SalesLevel.NON_ASSORTMENT -> if (l.ratio == null) R.string.level_no_cost else R.string.level_non_assortment
+    null -> if (l.ratio != null) R.string.level_undecided else R.string.level_none
+})
 
 fun singularTitle(type: SalesDocType) = when (type) {
     SalesDocType.ORDER -> R.string.sales_order

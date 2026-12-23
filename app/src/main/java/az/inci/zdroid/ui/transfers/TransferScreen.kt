@@ -1,5 +1,6 @@
 package az.inci.zdroid.ui.transfers
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -169,7 +170,8 @@ class TransferViewModel(
         onQuery("")
     }
 
-    fun closePick() = _state.update { it.copy(pick = null) }
+    /** The list's last message goes with it. */
+    fun closePick() = _state.update { it.copy(pick = null, message = null) }
 
     fun onQuery(q: String) {
         _state.update { s -> s.copy(pick = s.pick?.copy(query = q)) }
@@ -192,13 +194,11 @@ class TransferViewModel(
 
     fun chooseItem(item: ItemEntity) = guarded { chooseItemNow(item) }
 
+    /** The item list, if open, stays under the dialog so that items can be added one after another; the user closes it. */
     private suspend fun chooseItemNow(item: ItemEntity) {
         val offer = transfers.offer(id, item, profile(), sourceStock)
-        if (offer.available != null && offer.available.signum() <= 0) {
-            _state.update { it.copy(pick = null) }
-            throw SalesException(SalesProblem.Stock(offer.available))
-        }
-        _state.update { it.copy(pick = null, message = null, edit = QuantityEdit(offer, null, "1")) }
+        if (offer.available != null && offer.available.signum() <= 0) throw SalesException(SalesProblem.Stock(offer.available))
+        _state.update { it.copy(message = null, edit = QuantityEdit(offer, null, "1")) }
     }
 
     fun editLine(line: TransferLineEntity) = guarded {
@@ -215,7 +215,11 @@ class TransferViewModel(
         val e = _state.value.edit ?: return@guarded
         val q = parseNumber(e.value)
         if (e.line == null) transfers.addItem(id, e.offer, q) else transfers.updateLine(id, e.line, e.offer, q)
-        _state.update { it.copy(edit = null, message = null) }
+        _state.update {
+            // The open list hides the lines, so it says what was added.
+            val added = if (e.line == null && it.pick != null) UiText.Res(R.string.item_added, listOf(e.offer.item.name)) else null
+            it.copy(edit = null, message = added, messageIsError = false)
+        }
     }
 
     fun askDeleteLine(line: TransferLineEntity) { if (requireEditable()) _state.update { it.copy(lineToDelete = line) } }
@@ -270,11 +274,14 @@ fun TransferScreen(vm: TransferViewModel, scans: ScanHub, onBack: () -> Unit) {
         return
     }
 
+    // Back closes the open list, not the transfer.
+    BackHandler(enabled = s.pick != null, onBack = vm::closePick)
     s.pick?.let { pick ->
         val stock = (s.source as? SourceStock.Loaded)?.stock
         PickList(
             title = stringResource(R.string.choose_item), query = pick.query, onQuery = vm::onQuery, onClose = vm::closePick,
             rows = pick.results, key = { it.code }, onPick = vm::chooseItem, item = { it.code to it.name },
+            message = s.message?.asString(), messageIsError = s.messageIsError,
         ) { i ->
             Text(i.name, style = MaterialTheme.typography.bodyLarge)
             val q = when (s.source) {

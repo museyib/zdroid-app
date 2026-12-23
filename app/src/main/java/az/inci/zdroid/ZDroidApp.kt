@@ -72,6 +72,7 @@ class AppContainer(app: Application) {
     )
     val sales = SalesRepository(database.sales(), database.masterData(), apiClient, device.deviceId,
         heldByTransfers = { whs -> database.transfers().heldOut(whs, -1) })
+    val salesLevels = az.inci.zdroid.data.sales.SalesLevels(apiClient)
     val payments = PaymentRepository(database.payments(), database.masterData(), apiClient)
     val stockCounts = StockCountRepository(database.stockCounts(), { database.masterData().itemByScan(it) }, apiClient,
         { session.userId })

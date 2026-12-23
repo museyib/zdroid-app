@@ -86,7 +86,7 @@ class AppUpdaterTest {
 
     @Test
     fun anApkOfAnotherAppOrOlderVersionIsDeletedNotInstalled() = runTest {
-        identity = ApkIdentity("az.inci.zdroid", 9)
+        identity = ApkIdentity("az.inci.other", 9)
         updater.download(5)
         assertEquals(UpdateState.Failed(UiText.Res(R.string.err_update_invalid)), updater.state.value)
         assertFalse(File(dir, "ZDroid.apk").exists())

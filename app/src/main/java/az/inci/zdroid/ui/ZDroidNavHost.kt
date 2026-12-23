@@ -192,7 +192,8 @@ fun ZDroidNavHost(container: AppContainer, scannerName: String) {
             val id = entry.arguments?.getLong("id") ?: 0L
             val vm = viewModel(key = "doc$id") {
                 DocumentViewModel(id, container.sales, container.masterData, container.outbox,
-                profile = { container.auth.cachedProfile() }, unitNames = container.unitNames)
+                profile = { container.auth.cachedProfile() }, unitNames = container.unitNames,
+                salesLevels = container.salesLevels)
             }
             DocumentScreen(vm, container.scans, onBack = { nav.popBackStack() })
         }

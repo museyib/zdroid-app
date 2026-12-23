@@ -3,15 +3,24 @@ package az.inci.zdroid.ui.items
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -34,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -59,11 +69,14 @@ import az.inci.zdroid.ui.common.UiText
 import az.inci.zdroid.ui.common.asString
 import az.inci.zdroid.ui.sales.toUiText
 import java.math.BigDecimal
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -94,7 +107,11 @@ class ItemInfoSource(
         return online { client.api().itemStock(code, whs) }
     }
 
-    suspend fun image(code: String): ByteArray = online { client.api().itemImage(code).use { it.bytes() } }
+    /** The numbers of the item's photos, 0 being the main one. */
+    suspend fun images(code: String): List<Int> = online { client.api().itemImages(code) }
+
+    suspend fun image(code: String, number: Int = 0): ByteArray =
+        online { client.api().itemImage(code, number.takeIf { it > 0 }).use { it.bytes() } }
 
     private suspend fun <T> online(block: suspend () -> T): T = try {
         block()
@@ -195,24 +212,33 @@ fun ItemOnlineInfo(code: String, title: String) {
     if (showImage) ItemImageViewer(code, title) { showImage = false }
 }
 
-private sealed interface ImageView {
-    data object Loading : ImageView
-    data class Shown(val bitmap: ImageBitmap) : ImageView
-    data class Message(val text: UiText) : ImageView
+/** Downloads each photo once, though its page and its thumbnail both ask for it. A failure is not kept, so it can be tried again. */
+class PhotoCache(private val load: suspend (Int) -> ByteArray) {
+    private val locks = ConcurrentHashMap<Int, Mutex>()
+    private val photos = ConcurrentHashMap<Int, ByteArray>()
+
+    suspend fun get(number: Int): ByteArray = locks.getOrPut(number) { Mutex() }.withLock {
+        photos[number] ?: load(number).also { photos[number] = it }
+    }
 }
 
-/** Legacy PhotoViewActivity: the photo on the whole screen; pinch to zoom, drag to move. */
+private sealed interface PhotosView {
+    data object Loading : PhotosView
+    data class Shown(val numbers: List<Int>) : PhotosView
+    data class Message(val text: UiText) : PhotosView
+}
+
+/** The item's photos on the whole screen: swipe or tap a thumbnail to change photo; pinch to zoom, drag to move. */
 @Composable
 fun ItemImageViewer(code: String, title: String, onClose: () -> Unit) {
     val source = LocalItemInfo.current ?: return
-    var view by remember(code) { mutableStateOf<ImageView>(ImageView.Loading) }
+    var view by remember(code) { mutableStateOf<PhotosView>(PhotosView.Loading) }
+    val cache = remember(code) { PhotoCache { source.image(code, it) } }
     LaunchedEffect(code) {
         view = try {
-            val bytes = source.image(code)
-            withContext(Dispatchers.Default) { decode(bytes) }?.let { ImageView.Shown(it) }
-                ?: ImageView.Message(UiText.Res(R.string.err_image_unreadable))
+            PhotosView.Shown(source.images(code))
         } catch (e: SalesException) {
-            ImageView.Message(e.problem.toUiText())
+            PhotosView.Message(e.problem.toUiText())
         }
     }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -221,40 +247,118 @@ fun ItemImageViewer(code: String, title: String, onClose: () -> Unit) {
                 Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                 TextButton(onClick = onClose) { Text(stringResource(R.string.close)) }
             }
-            Box(Modifier.fillMaxSize().background(Color.White), contentAlignment = Alignment.Center) {
-                when (val v = view) {
-                    ImageView.Loading -> CircularProgressIndicator()
-                    is ImageView.Message -> Text(v.text.asString(), color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
-                    is ImageView.Shown -> ZoomableImage(v.bitmap, title)
+            when (val v = view) {
+                PhotosView.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                is PhotosView.Message -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(v.text.asString(), color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
                 }
+                is PhotosView.Shown -> PhotoPages(v.numbers, cache, title)
             }
         }
     }
 }
 
 @Composable
-private fun ZoomableImage(bitmap: ImageBitmap, description: String) {
+private fun PhotoPages(numbers: List<Int>, cache: PhotoCache, title: String) {
+    val pager = rememberPagerState { numbers.size }
+    val strip = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var zoomed by remember { mutableStateOf(false) }
+    LaunchedEffect(pager.settledPage) {
+        zoomed = false
+        strip.animateScrollToItem((pager.settledPage - 1).coerceAtLeast(0))
+    }
+    Column(Modifier.fillMaxSize()) {
+        // While zoomed, dragging moves the photo.
+        HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth().background(Color.White), userScrollEnabled = !zoomed) { page ->
+            Photo(cache, numbers[page], MAX_PHOTO) { bitmap ->
+                ZoomableImage(bitmap, title, current = pager.settledPage == page) { zoomed = it }
+            }
+        }
+        if (numbers.size > 1) {
+            Text(stringResource(R.string.image_position, pager.currentPage + 1, numbers.size),
+                style = MaterialTheme.typography.labelLarge, modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp))
+            LazyRow(state = strip, horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(8.dp)) {
+                itemsIndexed(numbers, key = { _, n -> n }) { i, n ->
+                    val chosen = i == pager.currentPage
+                    Box(
+                        Modifier.size(64.dp).background(Color.White)
+                            .border(if (chosen) 3.dp else 1.dp, if (chosen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant)
+                            .clickable { scope.launch { pager.animateScrollToPage(i) } }
+                            .padding(3.dp),
+                    ) {
+                        Photo(cache, n, MAX_THUMBNAIL, small = true) {
+                            Image(it, stringResource(R.string.image_position, i + 1, numbers.size), Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private sealed interface ImageView {
+    data object Loading : ImageView
+    data class Shown(val bitmap: ImageBitmap) : ImageView
+    data class Message(val text: UiText) : ImageView
+}
+
+/** Loads a photo and draws it with [content]; [small]: a thumbnail, with no room for a message. */
+@Composable
+private fun Photo(cache: PhotoCache, number: Int, maxPixels: Int, small: Boolean = false, content: @Composable (ImageBitmap) -> Unit) {
+    var view by remember(cache, number) { mutableStateOf<ImageView>(ImageView.Loading) }
+    LaunchedEffect(cache, number) {
+        view = try {
+            val bytes = cache.get(number)
+            withContext(Dispatchers.Default) { decode(bytes, maxPixels) }?.let { ImageView.Shown(it) }
+                ?: ImageView.Message(UiText.Res(R.string.err_image_unreadable))
+        } catch (e: SalesException) {
+            ImageView.Message(e.problem.toUiText())
+        }
+    }
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        when (val v = view) {
+            ImageView.Loading -> CircularProgressIndicator(if (small) Modifier.size(20.dp) else Modifier)
+            is ImageView.Message -> Text(if (small) "!" else v.text.asString(), color = MaterialTheme.colorScheme.error)
+            is ImageView.Shown -> content(v.bitmap)
+        }
+    }
+}
+
+/** [current] false (another photo is shown) puts the zoom back. */
+@Composable
+private fun ZoomableImage(bitmap: ImageBitmap, description: String, current: Boolean, onZoomed: (Boolean) -> Unit) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     val state = rememberTransformableState { zoom, pan, _ ->
         scale = (scale * zoom).coerceIn(1f, 6f)
         offset = if (scale == 1f) Offset.Zero else offset + pan
+        onZoomed(scale > 1f)
+    }
+    LaunchedEffect(current) {
+        if (!current) {
+            scale = 1f
+            offset = Offset.Zero
+        }
     }
     Image(
         bitmap, description, contentScale = ContentScale.Fit,
-        modifier = Modifier.fillMaxSize().transformable(state).graphicsLayer {
+        modifier = Modifier.fillMaxSize().clipToBounds().transformable(state, canPan = { scale > 1f }).graphicsLayer {
             scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y
         },
     )
 }
 
-/** Decodes at most about 2048 pixels on the long side, so a camera-sized photo does not run out of memory. */
-private fun decode(bytes: ByteArray): ImageBitmap? {
+private const val MAX_PHOTO = 2048
+private const val MAX_THUMBNAIL = 256
+
+/** Decodes at most [maxPixels] on the long side, so camera-sized photos do not run out of memory. */
+private fun decode(bytes: ByteArray, maxPixels: Int): ImageBitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
     var sample = 1
-    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 2048) sample *= 2
+    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > maxPixels) sample *= 2
     val options = BitmapFactory.Options().apply { inSampleSize = sample }
     return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
 }

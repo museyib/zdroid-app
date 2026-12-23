@@ -46,3 +46,21 @@ data class ReturnableSaleDto(
 )
 
 data class SyncStatusDto(val pricesChanged: Boolean, val stockAdjusted: Boolean, val reloadRequired: Boolean)
+
+/** POST /api/v1/sales-levels body, at most 500 codes. */
+data class SalesLevelRequest(val itemCodes: List<String>)
+
+/** Brend, Çeşid, Qeyri Çeşid. */
+enum class SalesLevel { BRAND, ASSORTMENT, NON_ASSORTMENT }
+
+/**
+ * What an item's level is judged by. [low] null: it has no level. [high] null: it is never BRAND (Alınma).
+ * [atLow]: the level exactly at [low], null when not decided.
+ */
+data class LevelLimitsDto(
+    val itemCode: String,
+    val unitCost: BigDecimal?,
+    val low: BigDecimal?,
+    val high: BigDecimal?,
+    val atLow: SalesLevel?,
+)
