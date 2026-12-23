@@ -14,6 +14,10 @@ import az.inci.zdroid.data.local.SalesDocType
 import az.inci.zdroid.data.local.SalesLineEntity
 import az.inci.zdroid.data.local.WarehouseEntity
 import az.inci.zdroid.data.sales.ItemOffer
+import az.inci.zdroid.data.sales.LevelLimits
+import az.inci.zdroid.data.sales.LevelNeeds
+import az.inci.zdroid.data.sales.LineLevel
+import az.inci.zdroid.data.sales.SalesLevels
 import az.inci.zdroid.data.sales.Uploader
 import az.inci.zdroid.data.sales.SalesException
 import az.inci.zdroid.data.sales.SalesRepository
@@ -27,6 +31,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import az.inci.zdroid.ui.common.UnitPickerRules
 import kotlinx.coroutines.launch
@@ -93,8 +98,25 @@ data class DocState(
     /** A short message under the header. */
     val message: UiText? = null,
     val busy: Boolean = false,
+    /** The cost and level limits of the items seen so far. */
+    val levelLimits: LevelLimits = LevelLimits(),
 ) {
+    /** Levels are for documents being written, and not for returns. */
+    val showsLevels: Boolean get() = editable && doc?.let { SalesRules.showsProfit(it.type) } == true
+    /** The level at the line dialog's discount; null while that is not a number or the limits are not known. */
+    val editLevel: LineLevel? get() = lineEdit?.let { e ->
+        parseNumber(e.discount)?.let { levelLimits.level(e.offer.item.code, e.offer.price, it, doc?.taxCode) }
+    }
+    fun lineLevel(l: SalesLineEntity): LineLevel? = levelLimits.level(l.itemCode, l.price, l.discount, doc?.taxCode)
+    /** The items whose limits the screen needs now. */
+    val levelNeeds: LevelNeeds get() =
+        if (!showsLevels) LevelNeeds()
+        else LevelNeeds((lines.map { it.itemCode } + listOfNotNull(lineEdit?.offer?.item?.code)).map { it.uppercase() }.toSet(),
+            lineEdit?.offer?.item?.code)
     val editable: Boolean get() = doc?.status == DocStatus.DRAFT
+    /** Said on the item list, which hides the document's lines; without the list the new line itself shows. */
+    fun addedMessage(item: ItemEntity): UiText? =
+        if (pick is Pick.Item) UiText.Res(R.string.item_added, listOf(item.name)) else null
     val total: BigDecimal get() = SalesRules.total(lines)
     val profitPercent: BigDecimal? get() = SalesRules.profitPercent(lines, unitCosts)
 }
@@ -106,6 +128,7 @@ class DocumentViewModel(
     private val outbox: Uploader,
     private val profile: () -> MeResponse?,
     private val unitNames: az.inci.zdroid.ui.common.UnitNames? = null,
+    private val salesLevels: SalesLevels? = null,
 ) : ViewModel() {
     private val _state = MutableStateFlow(DocState())
     val state: StateFlow<DocState> = _state
@@ -133,6 +156,9 @@ class DocumentViewModel(
             val d = sales.doc(docId) ?: return@launch
             _state.update { it.copy(warehouses = sales.warehouseChoices(d.type, profile())) }
         }
+        salesLevels?.let { source -> viewModelScope.launch {
+            source.follow(_state.map { it.levelNeeds }) { limits -> _state.update { it.copy(levelLimits = limits) } }
+        } }
     }
 
     val type: SalesDocType? get() = _state.value.doc?.type
@@ -186,7 +212,8 @@ class DocumentViewModel(
         guarded { sales.setBookUnit(docId, code, name) }
     }
 
-    fun closePick() = _state.update { it.copy(pick = null) }
+    /** The list's last message goes with it. */
+    fun closePick() = _state.update { it.copy(pick = null, message = null) }
 
     fun onQuery(q: String) {
         val pick = _state.value.pick ?: return
@@ -296,8 +323,9 @@ class DocumentViewModel(
         }
     }
 
+    /** The item list, if open, stays under the dialog so that items can be added one after another; the user closes it. */
     fun chooseItem(item: ItemEntity) = guarded {
-        _state.update { it.copy(pick = null, message = null) }
+        _state.update { it.copy(message = null) }
         if (type == SalesDocType.RETURN) {
             _state.update { it.copy(returnEdit = ReturnEdit(item)) }
             return@guarded
@@ -349,7 +377,7 @@ class DocumentViewModel(
         else sales.updateLine(docId, e.lineId, q, d, profile())
         val over = type == SalesDocType.SALE && d > e.offer.maxDiscount
         _state.update {
-            it.copy(lineEdit = null, message = null, warning = if (over) UiText.Res(R.string.discount_overflow_warning) else null)
+            it.copy(lineEdit = null, message = if (e.lineId == null) it.addedMessage(e.offer.item) else null, warning = if (over) UiText.Res(R.string.discount_overflow_warning) else null)
         }
     }
 
@@ -399,7 +427,7 @@ class DocumentViewModel(
         val e = _state.value.returnEdit ?: return@guarded
         val split = e.split ?: return@guarded
         sales.addReturn(docId, e.item, split)
-        _state.update { it.copy(returnEdit = null) }
+        _state.update { it.copy(returnEdit = null, message = it.addedMessage(e.item)) }
     }
 
     // --- saving and sending ---------------------------------------------------------------------

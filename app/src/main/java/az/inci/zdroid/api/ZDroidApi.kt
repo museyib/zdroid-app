@@ -51,6 +51,10 @@ interface ZDroidApi {
     @POST("api/v1/sales-documents")
     suspend fun submitSalesDocument(@Header("Idempotency-Key") key: String, @Body body: RequestBody): Response<SalesDocumentResult>
 
+    /** Items' cost and level limits, in the order sent. Changes nothing. */
+    @POST("api/v1/sales-levels")
+    suspend fun salesLevels(@Body body: SalesLevelRequest): List<LevelLimitsDto>
+
     @GET("api/v1/customers/{code}/returnable-sales")
     suspend fun returnableSales(
         @Path("code") customer: String,
@@ -121,9 +125,13 @@ interface ZDroidApi {
     @GET("api/v1/items/{code}/stock")
     suspend fun itemStock(@Path("code") code: String, @Query("warehouse") warehouses: List<String>): List<WarehouseStockDto>
 
-    /** The item's photo (JPEG); 404 image_not_found when it has none. */
+    /** The numbers of the item's photos in order, 0 being the main one; 404 image_not_found when it has none. */
+    @GET("api/v1/items/{code}/images")
+    suspend fun itemImages(@Path("code") code: String): List<Int>
+
+    /** One of the item's photos (JPEG); [number] null for the main one. */
     @GET("api/v1/items/{code}/image")
-    suspend fun itemImage(@Path("code") code: String): ResponseBody
+    suspend fun itemImage(@Path("code") code: String, @Query("number") number: Int?): ResponseBody
 
     // Transfer status: the ERP's transfer documents of my warehouse
 

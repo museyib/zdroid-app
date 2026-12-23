@@ -1,5 +1,6 @@
 package az.inci.zdroid.ui.approvals
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -86,6 +87,8 @@ data class ApprovalState(
     val edit: ApprovalLineEdit? = null,
     val editError: UiText? = null,
     val pick: ItemPick? = null,
+    /** Said on the open item list, which hides the lines: the item just added. */
+    val added: UiText? = null,
     /** Items can be added: an open request whose lines the user may change, with the device's items at hand. */
     val canAddItems: Boolean = false,
     val lineToDelete: ApprovalLine? = null,
@@ -117,7 +120,7 @@ class ApprovalViewModel(
 
     fun onStop() {
         lock.stop()
-        _state.update { it.copy(locked = false, edit = null, lineToDelete = null, confirm = null, pick = null) }
+        _state.update { it.copy(locked = false, edit = null, lineToDelete = null, confirm = null, pick = null, added = null) }
     }
 
     override fun onCleared() = lock.stop()
@@ -195,7 +198,10 @@ class ApprovalViewModel(
                     repo.changeLine(kind, trxNo, e.line.lineId, parseNumber(e.quantity), parseNumber(e.discount))
                 }
                 val shown = if (e.isNew) lines.firstOrNull { it.lineId !in before }?.lineId else e.line.lineId
-                _state.update { s -> s.copy(busy = false, edit = null, lastLineId = shown, doc = s.doc?.copy(lines = lines)) }
+                _state.update { s ->
+                    s.copy(busy = false, edit = null, lastLineId = shown, doc = s.doc?.copy(lines = lines),
+                        added = if (e.isNew && s.pick != null) UiText.Res(R.string.item_added, listOf(e.line.itemName)) else null)
+                }
             } catch (ex: SalesException) {
                 _state.update { it.copy(busy = false, editError = ex.problem.toUiText()) }
             }
@@ -210,7 +216,8 @@ class ApprovalViewModel(
         onQuery("")
     }
 
-    fun closePick() = _state.update { it.copy(pick = null) }
+    /** The list's last message goes with it. */
+    fun closePick() = _state.update { it.copy(pick = null, added = null, message = null) }
 
     fun onQuery(q: String) {
         val catalog = items ?: return
@@ -230,15 +237,16 @@ class ApprovalViewModel(
         val catalog = items ?: return
         viewModelScope.launch {
             val item = catalog.byScan(code)
-            if (item == null) _state.update { it.copy(message = UiText.Res(R.string.item_not_found)) } else chooseItem(item)
+            if (item == null) _state.update { it.copy(added = null, message = UiText.Res(R.string.item_not_found)) } else chooseItem(item)
         }
     }
 
+    /** The item list, if open, stays under the dialog so that items can be added one after another; the user closes it. */
     fun chooseItem(item: ItemEntity) {
         val doc = _state.value.doc ?: return
         if (!canAddNow()) return
         if (doc.lines.any { it.itemCode.equals(item.code, ignoreCase = true) }) {
-            _state.update { it.copy(pick = null, message = UiText.Res(R.string.err_item_on_request)) }
+            _state.update { it.copy(added = null, message = UiText.Res(R.string.err_item_on_request)) }
             return
         }
         viewModelScope.launch {
@@ -249,7 +257,7 @@ class ApprovalViewModel(
                 maxDiscount = p?.discount)
             val net = p?.price?.let { SalesRules.netPrice(it, discount) }
             _state.update {
-                it.copy(pick = null, message = null, editError = null,
+                it.copy(added = null, message = null, editError = null,
                     edit = ApprovalLineEdit(line, "1", plain(discount), net?.let(::plain).orEmpty(), isNew = true))
             }
         }
@@ -330,10 +338,13 @@ fun ApprovalScreen(vm: ApprovalViewModel, scans: ScanHub, onBack: () -> Unit) {
     LaunchedEffect(scans) { scans.scans.collect { vm.onScan(it.barcode) } }
     val doc = s.doc
 
+    // Back closes the open list, not the document.
+    BackHandler(enabled = s.pick != null, onBack = vm::closePick)
     s.pick?.let { pick ->
         PickList(
             title = stringResource(R.string.choose_item), query = pick.query, onQuery = vm::onQuery, onClose = vm::closePick,
             rows = pick.results, key = { it.code }, onPick = vm::chooseItem, item = { it.code to it.name },
+            message = (s.message ?: s.added)?.asString(), messageIsError = s.message != null,
         ) { i ->
             Text(i.name, style = MaterialTheme.typography.bodyLarge)
             Text("${i.code} · ${qty(i.quantity)}", style = MaterialTheme.typography.bodySmall)

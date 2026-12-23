@@ -46,6 +46,8 @@ The new Android app for ZDroid, built against `zdroid-api`. The legacy app (`cli
 - **Subunits.** The customer list on the device holds every unit under the user's PARAM_MANAGER units (the ERP's hierarchy), so a manager can write an order or take a payment for a customer of a subunit. When the customers belong to more than one unit, the customer lists of documents, payments and Customers get a searchable "Təmsilçi" filter (all, or one unit); it is shared by the three lists and kept until the app closes.
 - **The unit a document or payment is booked to** (legacy's sales-unit spinner, narrowed): the "Təmsilçi" button in the header offers the customer's assigned unit (SBE_BP), chosen at first, so working for a subunit books to that subunit, and the manager's own units (PARAM_MANAGER). Balance, credit limit and price list stay the customer row's; only the unit sent (`salesUnitCode`) changes. Changing the customer goes back to the customer's unit. A document keeps the choice (`bookUnitCode`, database version 5); a payment takes it when saved. Names come from the device's customers, completed from `GET /api/v1/sales-units` when online (else the code alone). The API accepts any unit of the user's hierarchy.
 - **Prices.** The price comes from the customer's price code, and the discount starts at the price list's maximum. Discount and discounted price follow each other.
+- **Sales level.** While an order or van sale is written, the line dialog shows "Səviyyə" (Brend, Çeşid or Qeyri Çeşid; the ratio itself is not shown) and follows the discount, the discounted price and "ƏDV-li"; each line shows its own. The app asks the server for an item's cost and limits once per open document (`/sales-levels`), when the item's dialog opens or, for the lines of a draft, all at once; the level is then calculated on the device, with no request while typing. Offline the dialog says "yoxlamaq mümkün olmadı" and the document can still be written; opening the dialog again asks again. Not in returns or saved documents. For levels without a connection see "Option: sales levels offline".
+- **Adding several items.** The item list of a document, a transfer and "Mallar" (adding to a request) stays open after an item is added (search text and position too) and says "Əlavə edildi: …", until "Geri" or the phone's back button closes it.
 - **Same item twice.** Adding an item that is already in the document adds to its line, unless "Yeni sətir kimi əlavə et" is ticked.
 - **Checks.** Van sales are held to the van's stock, minus what other documents on the device already hold. Orders and van sales are held to the customer's credit.
 - **Over the discount limit.** A van sale above the maximum discount gets the legacy warning, and the server decides whether it needs approval.
@@ -178,7 +180,7 @@ The new Android app for ZDroid, built against `zdroid-api`. The legacy app (`cli
 
 **Item info** (gap list, step 1). Legacy's item dialog (GoodsActivity, TransferGoodsActivity) is back in every item list:
 - **Opening it:** long press a row, or its **Info** button, in the item list of sales documents, request lines ("Mallar"), approvals, counts, transfers and the stock-movement report. A tap still chooses the item. On the Mallar screen the card that a tap opens has the same buttons.
-- **What it shows:** name, code, brand and notes from the device. **Şəkil** opens the photo on the whole screen (pinch to zoom; `GET /items/{code}/image`). **Say** lists the warehouses that hold the item, as legacy's "Anbar: kod - ad / Say: n", or "Anbarda yoxdur." (`GET /items/{code}/stock`). It asks about the user's own warehouse, order warehouse and `PARAM_WHS_LIST`; legacy asked about the list only.
+- **What it shows:** name, code, brand and notes from the device. **Şəkil** opens the item's photos on the whole screen: swipe or tap a thumbnail to change photo, pinch to zoom (while zoomed, dragging moves the photo instead of changing it). `GET /items/{code}/images` lists them; each is downloaded once, when it or its thumbnail comes into view (`GET /items/{code}/image?number=n`). Legacy showed only the main photo. **Say** lists the warehouses that hold the item, as legacy's "Anbar: kod - ad / Say: n", or "Anbarda yoxdur." (`GET /items/{code}/stock`). It asks about the user's own warehouse, order warehouse and `PARAM_WHS_LIST`; legacy asked about the list only.
 - **Lists:** "Sırala" by name, code or stock (stock highest first) and **Tərsinə**, kept for every item list while the app runs. The search matches any part of the name, code or brand, and the main or any extra barcode exactly; it shows the first 200. Rows show the price: in a sales document the document's price list, on Mallar the user's.
 - **Stock on rows** is shown only when the user's `PARAM_QTY_VISIBLE` is 1, as in legacy (on `BMSB1_T` 318 users have 1 and 2 have 0). Lists where the quantity is the point (transfers, approvals) still show it.
 
@@ -247,6 +249,28 @@ A screen-by-screen comparison (December 2026) found these legacy features missin
     - Saving a document asks for the payment method, then again under "DİQQƏT!!!" with nothing ticked and the red warning. The second answer is saved, as in legacy.
     - Van sales (normal and over-discount) cannot be deleted, as in legacy ("Silmək olmaz"); they can still be changed and sent. Decided 2026-12-17.
     - "Müqayisəli artım faizi" is back in the reports menu for order approvers. It opens the web report in the browser; the API supplies the address. Decided 2026-12-17.
+
+## Option: sales levels offline
+
+Put off on 2026-12-23. Today (option B) an item's cost and level limits are asked for when it is opened, so the level needs a connection at that moment. Option A would download them for the whole catalog. Look at it again if managers need the level while writing documents offline, such as van sales on the road.
+
+**How it would work**
+- **API:** the catalog download, or a dataset of its own with an ETag, carries each item's `unitCost` (`M03`), `low`, `high` and `atLow`: the same fields `POST /sales-levels` gives now. The class file and the limits stay on the server.
+- **App:** the fields are stored with the catalog by "Yenilə". `SalesLevels.follow` would read them from the database instead of the API; the calculation (`LevelLimits.level`) and the screens stay as they are.
+
+| | A. Download with the catalog | B. Ask when the item is opened (built) |
+|---|---|---|
+| Requests while typing | None | None |
+| Requests per item | None | One per open document |
+| Works offline | Yes | No |
+| Freshness | As of the last "Yenilə", like prices and M% | As of opening the document |
+| Work | API, app and a database upgrade | Done |
+
+**To settle first**
+- **Stale limits.** `/sync/status` makes the user update when price lists change, which should cover `M03`; it does not know about a changed class file or limits. Those would need a version of their own in the check.
+- **Cost on the device.** `M03` of the whole catalog would be stored on the phone. `M01` already is, for M%.
+- **Database upgrade** (version 5 to 6). Five `MigrationSqlTest` tests fail because the schema files they read (2.json, 3.json, 4.json under `app/schemas/az.inci.zdroid.data.local.ZDroidDatabase`) are missing. Restore those first, so the upgrade can be tested.
+- **Size.** Check that `SP_TRANSFORM_PRICE_LIST_ALL` already returns the `M03` column; if so, only the limits are new.
 
 ## Next slices
 

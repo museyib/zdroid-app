@@ -1,5 +1,6 @@
 package az.inci.zdroid.ui.sales
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -42,9 +43,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import az.inci.zdroid.R
+import az.inci.zdroid.api.SalesLevel
 import az.inci.zdroid.data.local.DocStatus
 import az.inci.zdroid.data.local.SalesDocType
 import az.inci.zdroid.data.local.SalesLineEntity
+import az.inci.zdroid.data.sales.LineLevel
 import az.inci.zdroid.data.sales.SalesRules
 import az.inci.zdroid.scan.ScanHub
 import az.inci.zdroid.ui.common.asString
@@ -56,6 +59,8 @@ fun DocumentScreen(vm: DocumentViewModel, scans: ScanHub, onBack: () -> Unit) {
     val s by vm.state.collectAsStateWithLifecycle()
     LaunchedEffect(scans) { scans.scans.collect { vm.onScan(it.barcode) } }
     val doc = s.doc ?: return
+    // Back closes the open list, not the document.
+    BackHandler(enabled = s.pick != null, onBack = vm::closePick)
 
     when (val pick = s.pick) {
         is Pick.Customer -> PickList(
@@ -75,7 +80,7 @@ fun DocumentScreen(vm: DocumentViewModel, scans: ScanHub, onBack: () -> Unit) {
         is Pick.Item -> PickList(
             title = stringResource(R.string.choose_item), query = pick.query, onQuery = vm::onQuery, onClose = vm::closePick,
             rows = pick.results, key = { it.code }, onPick = vm::chooseItem, item = { it.code to it.name },
-            note = pick.note?.asString(),
+            note = pick.note?.asString(), message = s.message?.asString(),
         ) { i ->
             Text(i.name, style = MaterialTheme.typography.bodyLarge)
             val stock = pick.warehouseStock?.let { it[i.code.uppercase()] } ?: i.quantity
@@ -176,6 +181,7 @@ private fun Editor(vm: DocumentViewModel, s: DocState, scans: ScanHub, onBack: (
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
+                    if (s.showsLevels) s.lineLevel(l)?.let { LevelLabel(it) }
                     l.prevTrxNo?.let { Text(stringResource(R.string.invoice_line_value, it), style = MaterialTheme.typography.bodySmall) }
                 }
                 HorizontalDivider()
@@ -201,6 +207,16 @@ private fun Editor(vm: DocumentViewModel, s: DocState, scans: ScanHub, onBack: (
             if (s.busy) CircularProgressIndicator()
         }
     }
+}
+
+/** "Səviyyə: Brend"; Brend and Qeyri Çeşid stand out. */
+@Composable
+private fun LevelLabel(l: LineLevel, style: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodySmall) {
+    Text(stringResource(R.string.level_value, levelText(l).asString()), style = style, color = when (l.level) {
+        SalesLevel.BRAND -> MaterialTheme.colorScheme.primary
+        SalesLevel.NON_ASSORTMENT -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    })
 }
 
 @Composable
@@ -238,6 +254,9 @@ internal fun <T> PickList(
     item: ((T) -> Pair<String, String?>)? = null,
     /** A line under the search field, such as why the list is not what it should be. */
     note: String? = null,
+    /** What happened to the last chosen row, for a list that stays open. */
+    message: String? = null,
+    messageIsError: Boolean = false,
     /** Above the search field, such as the sales-unit filter of a customer list. */
     header: (@Composable () -> Unit)? = null,
     row: @Composable (T) -> Unit,
@@ -252,6 +271,10 @@ internal fun <T> PickList(
         OutlinedTextField(query, onQuery, label = { Text(stringResource(R.string.search_or_scan)) }, singleLine = true,
             modifier = Modifier.fillMaxWidth())
         note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+        message?.let {
+            Text(it, style = MaterialTheme.typography.bodyMedium,
+                color = if (messageIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+        }
         if (item != null) ItemOrderBar { onQuery(query) }
         LazyColumn(Modifier.fillMaxWidth()) {
             items(rows, key = key) { r ->
@@ -293,6 +316,15 @@ private fun Dialogs(vm: DocumentViewModel, s: DocState) {
                         val net = parseNumber(e.netPrice)
                         val p = if (q != null && net != null) SalesRules.profitPercent(q.multiply(net), e.offer.unitCost?.let { q.multiply(it) }) else null
                         Text(stringResource(R.string.profit_percent_value, p?.toPlainString() ?: "-"))
+                    }
+                    if (s.showsLevels) {
+                        val level = s.editLevel
+                        when {
+                            level != null -> LevelLabel(level, MaterialTheme.typography.titleMedium)
+                            parseNumber(e.discount) == null -> Text(stringResource(R.string.level_value, "-"))
+                            else -> Text(stringResource(R.string.level_value,
+                                stringResource(if (s.levelLimits.failed) R.string.level_unavailable else R.string.level_loading)))
+                        }
                     }
                     if (e.lineId == null) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
